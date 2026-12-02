@@ -14,5 +14,6 @@ class Settings(BaseModel):
         "http://127.0.0.1:5173",
         "http://localhost:3000"
     ]
+    CORS_ORIGIN_REGEX: str = os.getenv("CORS_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
 settings = Settings()
