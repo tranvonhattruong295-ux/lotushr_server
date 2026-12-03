@@ -17,3 +17,10 @@ class EmployeeItem(BaseModel):
 class EmployeeStatusUpdate(BaseModel):
     accountStatus: str
     reason: Optional[str] = None
+
+class EmployeeUpdatePayload(BaseModel):
+    name: Optional[str] = None
+    dept: Optional[str] = None
+    title: Optional[str] = None
+    email: Optional[str] = None
+    accountStatus: Optional[str] = None
