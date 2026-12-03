@@ -352,6 +352,7 @@ class DonTu(Base):
     thoi_gian_bat_dau: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     thoi_gian_ket_thuc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ly_do: Mapped[str] = mapped_column(Text, nullable=False)
+    anh_dinh_kem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     trang_thai_don: Mapped[TrangThaiDon] = mapped_column(
         SAEnum(TrangThaiDon, name="TrangThaiDon"),
         nullable=False,

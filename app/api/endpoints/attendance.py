@@ -70,22 +70,50 @@ def record_checkin(payload: CheckinRequest, db: Session = Depends(get_db)):
         if diff_minutes > shift.phut_cho_phep_di_muon:
             late_minutes = diff_minutes
 
-    if not record:
+    if punch_enum == LoaiQuet.CHECK_IN:
+        if record and record.gio_vao_thuc_te is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Hôm nay bạn đã chấm công Vào ca lúc {record.gio_vao_thuc_te.strftime('%H:%M:%S')}. Vui lòng chấm công Ra ca khi kết thúc làm việc.",
+            )
         cong_status = TrangThaiCong.DI_MUON if late_minutes > 0 else TrangThaiCong.DUNG_GIO
-        record = BangCongNgay(
-            nhan_vien_id=emp.id,
-            ca_lam_viec_id=shift.id if shift else None,
-            ngay_lam_viec=work_date,
-            gio_vao_thuc_te=now,
-            so_phut_di_muon=late_minutes,
-            trang_thai_cong=cong_status,
-        )
-        db.add(record)
-        db.flush()
+        if not record:
+            record = BangCongNgay(
+                nhan_vien_id=emp.id,
+                ca_lam_viec_id=shift.id if shift else None,
+                ngay_lam_viec=work_date,
+                gio_vao_thuc_te=now,
+                so_phut_di_muon=late_minutes,
+                trang_thai_cong=cong_status,
+            )
+            db.add(record)
+            db.flush()
+        else:
+            record.gio_vao_thuc_te = now
+            record.so_phut_di_muon = late_minutes
+            record.trang_thai_cong = cong_status
     else:
-        if punch_enum == LoaiQuet.CHECK_OUT or record.gio_vao_thuc_te is not None:
-            record.gio_ra_thuc_te = now
-            punch_enum = LoaiQuet.CHECK_OUT
+        if not record or record.gio_vao_thuc_te is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn chưa chấm công Vào ca hôm nay nên chưa thể chấm công Ra ca.",
+            )
+        if record.gio_ra_thuc_te is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Hôm nay bạn đã hoàn tất chấm công Vào ca lúc {record.gio_vao_thuc_te.strftime('%H:%M:%S')} và Ra ca lúc {record.gio_ra_thuc_te.strftime('%H:%M:%S')}.",
+            )
+        early_minutes = 0
+        if shift:
+            end_parts = shift.gio_ket_thuc.split(":")
+            end_hour = int(end_parts[0])
+            end_min = int(end_parts[1])
+            shift_end = now.replace(hour=end_hour, minute=end_min, second=0, microsecond=0)
+            diff_early = int((shift_end - now).total_seconds() // 60)
+            if diff_early > 0:
+                early_minutes = diff_early
+        record.gio_ra_thuc_te = now
+        record.so_phut_ve_som = early_minutes
 
     punch = LuotQuetCamera(
         bang_cong_ngay_id=record.id,

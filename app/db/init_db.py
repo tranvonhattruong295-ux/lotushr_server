@@ -1,3 +1,4 @@
+from sqlalchemy import inspect, text
 from app.core.security import hash_password
 from app.db.database import Base, SessionLocal, engine
 from app.models.enums import (
@@ -20,6 +21,12 @@ from app.models.tables import (
 
 def init_db() -> None:
     Base.metadata.create_all(bind=engine)
+    insp = inspect(engine)
+    if insp.has_table("don_tu"):
+        cols = [c["name"] for c in insp.get_columns("don_tu")]
+        if "anh_dinh_kem" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE don_tu ADD COLUMN anh_dinh_kem TEXT"))
     db = SessionLocal()
     try:
         existing_company = db.query(CongTy).filter(CongTy.ma_cong_ty == "CT1").first()

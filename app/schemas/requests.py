@@ -8,6 +8,7 @@ class CreateRequestPayload(BaseModel):
     startTime: str
     endTime: str
     reason: str
+    attachmentBase64: Optional[str] = None
 
 class ApproveRequestPayload(BaseModel):
     approverEmpCode: str
@@ -24,5 +25,7 @@ class RequestItem(BaseModel):
     startTime: str
     endTime: str
     reason: str
+    attachmentUrl: Optional[str] = None
+    approverNote: Optional[str] = None
     status: str
     createdAt: str
