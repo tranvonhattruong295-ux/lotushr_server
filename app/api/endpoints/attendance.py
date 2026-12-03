@@ -1,7 +1,12 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.models import (
@@ -200,3 +205,133 @@ def list_shifts(companyCode: str = "CT1", db: Session = Depends(get_db)):
         )
         for s in shifts
     ]
+
+
+@router.post("/export")
+def export_attendance_excel(
+    companyCode: str = "CT1",
+    payload: Optional[dict] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    company = db.query(CongTy).filter(CongTy.ma_cong_ty == companyCode.upper()).first()
+    rows_data = []
+
+    if company:
+        records = (
+            db.query(BangCongNgay)
+            .join(NhanVien, NhanVien.id == BangCongNgay.nhan_vien_id)
+            .filter(NhanVien.cong_ty_id == company.id)
+            .order_by(BangCongNgay.ngay_lam_viec.desc())
+            .all()
+        )
+        for rec in records:
+            emp = rec.nhan_vien
+            last_punch = rec.luot_quet_list[-1] if rec.luot_quet_list else None
+            rows_data.append({
+                "empCode": emp.ma_nhan_vien,
+                "empName": emp.ho_va_ten,
+                "dept": emp.phong_ban.ten_phong_ban if emp.phong_ban else "",
+                "date": rec.ngay_lam_viec.strftime("%d/%m/%Y"),
+                "checkIn": rec.gio_vao_thuc_te.strftime("%H:%M:%S") if rec.gio_vao_thuc_te else "--:--",
+                "checkOut": rec.gio_ra_thuc_te.strftime("%H:%M:%S") if rec.gio_ra_thuc_te else "--:--",
+                "method": "Khuôn mặt AI",
+                "liveness": f"Khớp {float(last_punch.do_khop_phan_tram):.1f}% • Đạt"
+                if last_punch and last_punch.do_khop_phan_tram is not None
+                else "Hợp lệ",
+                "status": CONG_LABELS.get(rec.trang_thai_cong, "Đúng giờ"),
+            })
+
+    if not rows_data and payload and isinstance(payload.get("logs"), list):
+        rows_data = payload["logs"]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "BaoCaoBangCong"
+
+    title_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    header_fill = PatternFill(start_color="2563EB", end_color="2563EB", fill_type="solid")
+    alt_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    thin_side = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    ws.merge_cells("A1:I1")
+    ws["A1"] = "BÁO CÁO TỔNG HỢP CHẤM CÔNG TOÀN CÔNG TY - LOTUSHR"
+    ws["A1"].font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    ws["A1"].fill = title_fill
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 30
+
+    ws.merge_cells("A2:I2")
+    approved_count = payload.get("approvedCount", 0) if payload else 0
+    ws["A2"] = (
+        f"Ngày xuất: {datetime.now().strftime('%d/%m/%Y %H:%M:%S')} | "
+        f"Tổng lượt chấm công: {len(rows_data)} | Đơn đã duyệt: {approved_count}"
+    )
+    ws["A2"].font = Font(name="Calibri", size=10, italic=True, color="334155")
+    ws["A2"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[2].height = 20
+
+    headers = [
+        "STT",
+        "Mã NV",
+        "Họ và tên",
+        "Phòng ban",
+        "Ngày",
+        "Giờ Vào",
+        "Giờ Ra",
+        "Phương thức",
+        "Trạng thái",
+    ]
+    ws.row_dimensions[4].height = 24
+    for col_idx, h_text in enumerate(headers, start=1):
+        cell = ws.cell(row=4, column=col_idx, value=h_text)
+        cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = border
+
+    for idx, item in enumerate(rows_data, start=1):
+        r = 4 + idx
+        vals = [
+            idx,
+            item.get("empCode", ""),
+            item.get("empName", ""),
+            item.get("dept", ""),
+            item.get("date", ""),
+            item.get("checkIn", "--:--"),
+            item.get("checkOut", "--:--"),
+            item.get("method", "Khuôn mặt AI"),
+            item.get("status", ""),
+        ]
+        for c_idx, val in enumerate(vals, start=1):
+            cell = ws.cell(row=r, column=c_idx, value=val)
+            cell.font = Font(name="Calibri", size=10, color="0F172A")
+            cell.border = border
+            if idx % 2 == 0:
+                cell.fill = alt_fill
+            cell.alignment = Alignment(
+                horizontal="center" if c_idx in (1, 2, 5, 6, 7) else "left",
+                vertical="center",
+            )
+
+    col_widths = [6, 12, 24, 28, 14, 13, 13, 22, 18]
+    for i, width in enumerate(col_widths, start=1):
+        col_letter = ws.cell(row=4, column=i).column_letter
+        ws.column_dimensions[col_letter].width = width
+
+    local_target = Path(r"D:\cs445\Báo Cáo Bảng Công.xlsx")
+    if local_target.parent.exists():
+        try:
+            wb.save(str(local_target))
+        except Exception:
+            pass
+
+    stream = BytesIO()
+    wb.save(stream)
+    stream.seek(0)
+
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Bao_Cao_Bang_Cong.xlsx"'},
+    )
